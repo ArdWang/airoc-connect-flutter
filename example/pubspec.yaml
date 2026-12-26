@@ -33,7 +33,7 @@ dependencies:
     sdk: flutter
   airoc_connect_flutter:
     path: ../
-  flutter_blue_plus: ^1.35.4
+  universal_ble: ^3.5.1
   permission_handler: ^11.3.1
   file_picker: ^8.1.7
 

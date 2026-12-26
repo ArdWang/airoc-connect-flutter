@@ -1,5 +1,32 @@
 # AIROC Connect Flutter 更新日志
 
+## 0.0.9
+
+**示例 App 的 BLE 依赖迁移至 `universal_ble`**
+
+**平台支持**：Android、iOS、macOS
+
+### 变更
+
+- **示例 App 将 `flutter_blue_plus: ^1.35.4` 替换为 `universal_ble: ^3.5.1`**。核心插件仍不依赖具体 BLE 库（通过 `AirocOtaTransport` 抽象通信），本次仅更换示例的 BLE 实现。
+- **`FlutterBluePlusOtaTransport` → `UniversalBleOtaTransport`** — 基于 `BleDevice`、`BleCharacteristic`、`CharacteristicProperty` 重写；通知订阅改用 `notifications.subscribe()` / `indications.subscribe()`；写入参数 `withResponse` 与原 `withoutResponse` 布尔语义相反。
+- **扫描器** — `AirocDevice` 改为包装 `BleDevice`；`AirocBleScanner` 监听 `UniversalBle.scanStream`（单设备事件），按 `canonicalDeviceId` 去重，并用 `Timer` 自行管理扫描超时；适配器状态改用 `UniversalBle.availabilityStream` / `getBluetoothAvailabilityState()`。
+- **配对 / 取消配对** — Android 使用 `pair()`、`unpair()`、`isPaired()`，并轮询等待绑定状态稳定；iOS/macOS 保持隐式配对与断开连接行为。`isConnected` 改为异步获取。
+- **Android 示例构建** — Gradle 需使用 **JDK 17**（Gradle 8.14 无法在 JDK 25 上运行）；`example/android/build.gradle.kts` 为 `:universal_ble` 子项目应用 `org.jetbrains.kotlin.android` 以兼容 AGP 8。
+- **文档同步** — `README.md` 与 `README_CN.md` 更新至 `^0.0.9`，并补充 `universal_ble` 示例依赖与 Android 构建说明。
+
+### 修复
+
+- **空 UUID 容错** — `AirocOtaConstants.otaServiceUuid` / `otaCharacteristicUuid` 默认为空字符串；统一使用 `BleUuidParser.stringOrNull()`，未配置 UUID 时不再在启动时抛出 `FormatException`。
+- **特征值发现与 MTU** — 按 `universal_ble` 归一化的 128 位小写 UUID 比对；Web / 不支持平台下 `requestMtu()` 回退为 23。
+
+### 说明
+
+- 历史版本中提及 `flutter_blue_plus` 或 `FlutterBluePlusOtaTransport` 的条目描述的是旧示例 BLE 实现，已于 0.0.9 替换。
+- iOS/macOS 的 `Podfile.lock` 仍含旧的 `flutter_blue_plus_darwin` 条目，需在 macOS 上执行 `pod install` 刷新。
+
+---
+
 ## 0.0.8
 
 **降低最低版本要求**

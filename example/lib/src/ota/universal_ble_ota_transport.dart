@@ -1,24 +1,26 @@
-import 'dart:io' show Platform;
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:airoc_connect_flutter/airoc_connect_flutter.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:universal_ble/universal_ble.dart';
 
-class FlutterBluePlusOtaTransport implements AirocOtaTransport {
-  final BluetoothDevice device;
+/// [AirocOtaTransport] backed by `universal_ble`.
+class UniversalBleOtaTransport implements AirocOtaTransport {
+  final BleDevice device;
   final String otaServiceUuid;
   final String otaCharacteristicUuid;
-  final Guid _otaServiceGuid;
-  final Guid _otaCharacteristicGuid;
-  BluetoothCharacteristic? _characteristic;
+  final String? _otaServiceUuid;
+  final String? _otaCharacteristicUuid;
+  BleCharacteristic? _characteristic;
 
-  FlutterBluePlusOtaTransport(
+  UniversalBleOtaTransport(
     this.device, {
     this.otaServiceUuid = AirocOtaConstants.otaServiceUuid,
     this.otaCharacteristicUuid = AirocOtaConstants.otaCharacteristicUuid,
-  })  : _otaServiceGuid = Guid(otaServiceUuid),
-        _otaCharacteristicGuid = Guid(otaCharacteristicUuid);
+  })  : _otaServiceUuid = BleUuidParser.stringOrNull(otaServiceUuid),
+        _otaCharacteristicUuid =
+            BleUuidParser.stringOrNull(otaCharacteristicUuid);
 
   @override
   Stream<List<int>> get notifications {
@@ -33,61 +35,26 @@ class FlutterBluePlusOtaTransport implements AirocOtaTransport {
   Future<void> connect() async {
     // If already connected, reuse the existing connection (like iOS does).
     // This avoids disconnect/reconnect cycles that trigger repeat pairing on Android.
-    if (device.isConnected) {
-      AirocDataLogger.instance.i('BLE', 'Device already connected, reusing existing connection ✓');
-
-      // Verify bond state on the live connection (Android only).
-      // iOS/macOS 无法查询 bondState，配对由系统在访问加密特征值时隐式完成。
-      if (Platform.isAndroid) {
-        final bondState = await device.bondState.first;
-        final isBonded = bondState.toString().contains('bonded');
-        if (!isBonded) {
-          AirocDataLogger.instance.w(
-            'BLE',
-            'Device is NOT bonded ($bondState). '
-            'Please pair with the device before starting OTA upgrade.',
-          );
-          throw const AirocOtaProtocolException(
-            'Device is not paired. Please go back to Step 1 and pair the device first.',
-          );
-        }
-        AirocDataLogger.instance.i('BLE', 'Device is bonded ✓');
-      }
+    if (await device.isConnected) {
+      AirocDataLogger.instance.i(
+        'BLE',
+        'Device already connected, reusing existing connection ✓',
+      );
+      await _ensureBondedIfAndroid();
       return;
     }
 
     // Device is not connected — connect fresh
     AirocDataLogger.instance
-        .i('BLE', 'Connecting to ${device.remoteId.str} (${device.platformName})…');
-    await device.connect(
-      timeout: AirocOtaConstants.connectTimeout,
-      mtu: null,
-    );
+        .i('BLE', 'Connecting to ${device.deviceId} (${device.name})…');
+    await device.connect(timeout: AirocOtaConstants.connectTimeout);
     AirocDataLogger.instance
-        .i('BLE', 'Connected ✓  remoteId=${device.remoteId.str}');
+        .i('BLE', 'Connected ✓  deviceId=${device.deviceId}');
 
     // Wait for bond state to settle after connection
     await Future.delayed(const Duration(milliseconds: 300));
 
-    // Verify the device is bonded (Android only).
-    // On Android, pairing should be done externally before OTA;
-    // on Apple platforms pairing is implicit when an encrypted characteristic
-    // is accessed during discover()/enableNotifications()/write().
-    if (Platform.isAndroid) {
-      final bondState = await device.bondState.first;
-      final isBonded = bondState.toString().contains('bonded');
-      if (!isBonded) {
-        AirocDataLogger.instance.w(
-          'BLE',
-          'Device is NOT bonded ($bondState). '
-          'Please pair with the device before starting OTA upgrade.',
-        );
-        throw const AirocOtaProtocolException(
-          'Device is not paired. Please go back to Step 1 and pair the device first.',
-        );
-      }
-      AirocDataLogger.instance.i('BLE', 'Device is bonded ✓');
-    }
+    await _ensureBondedIfAndroid();
   }
 
   /// Check if the device is currently bonded/paired
@@ -96,17 +63,48 @@ class FlutterBluePlusOtaTransport implements AirocOtaTransport {
     if (!Platform.isAndroid) {
       return device.isConnected;
     }
-    final state = await device.bondState.first;
-    return state == BluetoothBondState.bonded;
+    return await device.isPaired() ?? false;
+  }
+
+  Future<void> _ensureBondedIfAndroid() async {
+    // iOS/macOS cannot query bondState; pairing happens implicitly when an
+    // encrypted characteristic is accessed.
+    if (!Platform.isAndroid) return;
+
+    final isBonded = await device.isPaired() ?? false;
+    if (!isBonded) {
+      AirocDataLogger.instance.w(
+        'BLE',
+        'Device is NOT bonded. '
+        'Please pair with the device before starting OTA upgrade.',
+      );
+      throw const AirocOtaProtocolException(
+        'Device is not paired. Please go back to Step 1 and pair the device first.',
+      );
+    }
+    AirocDataLogger.instance.i('BLE', 'Device is bonded ✓');
   }
 
   @override
   Future<void> discover() async {
+    final targetServiceUuid = _otaServiceUuid;
+    final targetCharacteristicUuid = _otaCharacteristicUuid;
+    if (targetServiceUuid == null) {
+      throw const AirocOtaProtocolException(
+        'OTA service UUID is not configured.',
+      );
+    }
+    if (targetCharacteristicUuid == null) {
+      throw const AirocOtaProtocolException(
+        'OTA characteristic UUID is not configured.',
+      );
+    }
+
     AirocDataLogger.instance.i('BLE', 'Discovering services…');
 
     final services = await device.discoverServices();
     final otaServiceList =
-        services.where((service) => service.uuid == _otaServiceGuid);
+        services.where((service) => service.uuid == targetServiceUuid).toList();
     if (otaServiceList.isEmpty) {
       throw const AirocOtaProtocolException('OTA service was not found.');
     }
@@ -123,19 +121,20 @@ class FlutterBluePlusOtaTransport implements AirocOtaTransport {
     }
 
     // Find characteristic matching OTA UUID that supports WRITE and NOTIFY
-    final characteristicList = allChars.where(
-      (c) => c.uuid == _otaCharacteristicGuid,
-    );
+    final characteristicList =
+        allChars.where((c) => c.uuid == targetCharacteristicUuid).toList();
 
     if (characteristicList.isEmpty) {
       throw const AirocOtaProtocolException('OTA characteristic was not found.');
     }
 
-    // Pick the first characteristic that has both WRITE and NOTIFY properties
-    BluetoothCharacteristic? bestChar;
+    // Pick the first characteristic that has both WRITE and NOTIFY
+    BleCharacteristic? bestChar;
     for (final c in characteristicList) {
-      final hasWrite = c.properties.write || c.properties.writeWithoutResponse;
-      final hasNotify = c.properties.notify || c.properties.indicate;
+      final hasWrite = c.properties.contains(CharacteristicProperty.write) ||
+          c.properties.contains(CharacteristicProperty.writeWithoutResponse);
+      final hasNotify = c.properties.contains(CharacteristicProperty.notify) ||
+          c.properties.contains(CharacteristicProperty.indicate);
       AirocDataLogger.instance.i(
         'BLE',
         'OTA char ${c.uuid}: write=$hasWrite notify=$hasNotify  '
@@ -158,23 +157,36 @@ class FlutterBluePlusOtaTransport implements AirocOtaTransport {
     }
 
     _characteristic = bestChar;
-    AirocDataLogger.instance.i('BLE', 'Selected characteristic: ${_characteristic!.uuid}');
+    AirocDataLogger.instance.i('BLE', 'Selected characteristic: ${bestChar.uuid}');
   }
 
   @override
   Future<void> enableNotifications() async {
     final characteristic = _requireCharacteristic();
-    if (!characteristic.isNotifying) {
-      await characteristic.setNotifyValue(true);
+    if (characteristic.isSubscribed) return;
+
+    if (characteristic.notifications.isSupported) {
+      await characteristic.notifications.subscribe();
+    } else if (characteristic.indications.isSupported) {
+      await characteristic.indications.subscribe();
+    } else {
+      throw const AirocOtaProtocolException(
+        'OTA characteristic does not support notifications or indications.',
+      );
     }
   }
 
   @override
   Future<int> requestMtu(int desiredMtu) async {
-    if (!kIsWeb && Platform.isAndroid) {
-      return device.requestMtu(desiredMtu);
+    if (kIsWeb) return 23;
+    try {
+      return await device.requestMtu(desiredMtu);
+    } on UniversalBleException catch (e) {
+      if (e.code == UniversalBleErrorCode.notSupported) {
+        return 23;
+      }
+      rethrow;
     }
-    return device.mtuNow;
   }
 
   @override
@@ -183,27 +195,28 @@ class FlutterBluePlusOtaTransport implements AirocOtaTransport {
     // Auto-detect: if characteristic doesn't support regular WRITE,
     // fall back to WRITE_WITHOUT_RESPONSE
     final useWithoutResponse = withoutResponse ||
-        (!char.properties.write && char.properties.writeWithoutResponse);
+        (!char.properties.contains(CharacteristicProperty.write) &&
+            char.properties.contains(
+              CharacteristicProperty.writeWithoutResponse,
+            ));
     if (useWithoutResponse && !withoutResponse) {
       AirocDataLogger.instance.v(
         'BLE',
         'Characteristic only supports writeWithoutResponse, using that mode',
       );
     }
-    return char.write(
-      data,
-      withoutResponse: useWithoutResponse,
-    );
+    // Note: universal_ble uses `withResponse`, the inverse of FBP's `withoutResponse`.
+    return char.write(data, withResponse: !useWithoutResponse);
   }
 
   @override
   Future<void> disconnect() async {
-    if (device.isConnected) {
+    if (await device.isConnected) {
       await device.disconnect();
     }
   }
 
-  BluetoothCharacteristic _requireCharacteristic() {
+  BleCharacteristic _requireCharacteristic() {
     final characteristic = _characteristic;
     if (characteristic == null) {
       throw const AirocOtaProtocolException(

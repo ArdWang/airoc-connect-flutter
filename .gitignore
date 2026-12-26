@@ -28,3 +28,6 @@ doc/api/
 
 # Claude Code settings
 .claude/
+
+# WorkBuddy project data
+.workbuddy/
