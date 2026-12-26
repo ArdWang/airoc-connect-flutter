@@ -4,12 +4,12 @@ import 'dart:async';
 import 'package:airoc_connect_flutter/airoc_connect_flutter.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:universal_ble/universal_ble.dart';
 
 import '../ble/airoc_ble_scanner.dart';
 import '../models/airoc_device.dart';
-import 'flutter_blue_plus_ota_transport.dart';
+import 'universal_ble_ota_transport.dart';
 
 typedef ExampleOtaTransportFactory =
     AirocOtaTransport Function(AirocDevice device);
@@ -22,9 +22,10 @@ class ExampleOtaManager {
 
   AirocOtaService? _activeService;
 
-  /// iOS/macOS (CoreBluetooth) 没有给 App 的编程式配对接口，
-  /// `createBond()` / `bondState` 在 flutter_blue_plus 中是 Android-only。
-  /// 苹果平台上配对是隐式的：访问加密特征值时由系统自动弹出配对框。
+  /// iOS/macOS (CoreBluetooth) 没有给 App 的编程式配对接口。
+  /// 在 `universal_ble` 中 `pair()` / `unpair()` / `isPaired()` 的系统级实现
+  /// 仅适用于 Android/Windows/Linux；苹果平台上配对是隐式的：
+  /// 访问加密特征值时由系统自动弹出配对框（或用 `pairingCommand` 触发探测）。
   bool get _isAndroid => Platform.isAndroid;
 
   ExampleOtaManager({
@@ -34,7 +35,7 @@ class ExampleOtaManager {
     this.otaCharacteristicUuid = AirocOtaConstants.otaCharacteristicUuid,
   })  : scanner = scanner ?? AirocBleScanner(otaServiceUuid: otaServiceUuid),
         transportFactory = transportFactory ??
-            ((device) => FlutterBluePlusOtaTransport(
+            ((device) => UniversalBleOtaTransport(
                   device.device,
                   otaServiceUuid: otaServiceUuid,
                   otaCharacteristicUuid: otaCharacteristicUuid,
@@ -169,30 +170,32 @@ class ExampleOtaManager {
     if (!_isAndroid) {
       return device.device.isConnected;
     }
-    final state = await device.device.bondState.first;
-    return state == BluetoothBondState.bonded;
+    return await device.device.isPaired() ?? false;
   }
 
   /// Create a bond/pair with the device
   /// Note: Device must be connected before pairing.
   Future<bool> pairDevice(AirocDevice device) async {
-    // iOS/macOS：CoreBluetooth 无编程式配对接口，createBond/bondState 是
-    // Android-only。这里只需建立连接，系统会在访问加密特征值时自动提示配对。
+    final bleDevice = device.device;
+
+    // iOS/macOS：CoreBluetooth 无编程式配对接口，pair/unpair/isPaired 的
+    // 系统级绑定实现仅 Android/Windows/Linux 可用。这里只需建立连接，
+    // 系统会在访问加密特征值时自动提示配对。
     if (!_isAndroid) {
       try {
-        if (device.device.isDisconnected) {
-          AirocDataLogger.instance.i('BLE', 'Connecting device (implicit pairing on Apple platforms)…');
-          await device.device.connect(
-            timeout: const Duration(seconds: 10),
-            mtu: null,
+        if (!await bleDevice.isConnected) {
+          AirocDataLogger.instance.i(
+            'BLE',
+            'Connecting device (implicit pairing on Apple platforms)…',
           );
+          await bleDevice.connect(timeout: const Duration(seconds: 10));
         }
         AirocDataLogger.instance.i(
           'BLE',
           'Device connected ✓ Pairing (if required) will be prompted by the OS '
           'when an encrypted characteristic is accessed.',
         );
-        return device.device.isConnected;
+        return bleDevice.isConnected;
       } catch (e) {
         AirocDataLogger.instance.e('BLE', 'Connection failed: $e');
         return false;
@@ -200,44 +203,36 @@ class ExampleOtaManager {
     }
 
     // Android: 显式创建绑定
-    // Check current bond state
-    final initialState = await device.device.bondState.first;
-    if (initialState == BluetoothBondState.bonded) {
-      AirocDataLogger.instance.i('BLE', 'Device already bonded');
-      return true;
-    }
-
     try {
+      final initialState = await bleDevice.isPaired() ?? false;
+      if (initialState) {
+        AirocDataLogger.instance.i('BLE', 'Device already bonded');
+        return true;
+      }
+
       // Ensure device is connected before pairing
-      if (device.device.isDisconnected) {
+      if (!await bleDevice.isConnected) {
         AirocDataLogger.instance.i('BLE', 'Connecting device before pairing…');
-        await device.device.connect(
-          timeout: const Duration(seconds: 10),
-          mtu: null,
-        );
+        await bleDevice.connect(timeout: const Duration(seconds: 10));
         // Wait for connection to stabilize
         await Future.delayed(const Duration(milliseconds: 300));
       }
 
       // Now create bond (pairing)
       AirocDataLogger.instance.i('BLE', 'Creating bond…');
-      await device.device.createBond();
+      await bleDevice.pair();
 
       // Wait for bond state to update to bonded
       AirocDataLogger.instance.i('BLE', 'Waiting for bond to complete…');
-      final bondState = await device.device.bondState
-          .firstWhere((state) => state == BluetoothBondState.bonded,
-              orElse: () => BluetoothBondState.none)
-          .timeout(
-        const Duration(seconds: 10),
-        onTimeout: () {
-          AirocDataLogger.instance.w('BLE', 'Bond timeout, checking current state…');
-          return BluetoothBondState.none;
-        },
+      final isBonded = await _waitForBondState(
+        bleDevice,
+        expected: true,
+        timeout: const Duration(seconds: 10),
       );
-
-      final isBonded = bondState == BluetoothBondState.bonded;
-      AirocDataLogger.instance.i('BLE', 'Bond ${isBonded ? "success" : "failed"}: $bondState');
+      AirocDataLogger.instance.i(
+        'BLE',
+        'Bond ${isBonded ? "success" : "failed"}',
+      );
 
       // Keep device connected for immediate OTA, user can navigate back to disconnect
       return isBonded;
@@ -249,32 +244,30 @@ class ExampleOtaManager {
 
   /// Remove the bond/pair with the device (e.g. after OTA completes).
   ///
-  /// Android: explicitly removes the bond via [BluetoothDevice.removeBond].
+  /// Android: explicitly removes the bond via [BleDeviceExtension.unpair].
   /// iOS/macOS: CoreBluetooth exposes no API to remove a bond, so the device
   /// is disconnected; any system-level pairing must be removed via
   /// System Settings > Bluetooth.
   Future<bool> unpairDevice(AirocDevice device) async {
+    final bleDevice = device.device;
     if (_isAndroid) {
       try {
-        final initialState = await device.device.bondState.first;
-        if (initialState == BluetoothBondState.none) {
+        final initialState = await bleDevice.isPaired() ?? false;
+        if (!initialState) {
           AirocDataLogger.instance.i('BLE', 'Device already unbonded');
           return true;
         }
         AirocDataLogger.instance.i('BLE', 'Removing bond (unpair)…');
-        await device.device.removeBond();
-        final bondState = await device.device.bondState
-            .firstWhere((state) => state == BluetoothBondState.none,
-                orElse: () => BluetoothBondState.bonded)
-            .timeout(
-          const Duration(seconds: 10),
-          onTimeout: () {
-            AirocDataLogger.instance.w('BLE', 'Unbond timeout, checking current state…');
-            return BluetoothBondState.bonded;
-          },
+        await bleDevice.unpair();
+        final removed = await _waitForBondState(
+          bleDevice,
+          expected: false,
+          timeout: const Duration(seconds: 10),
         );
-        final removed = bondState == BluetoothBondState.none;
-        AirocDataLogger.instance.i('BLE', 'Unbond ${removed ? "success" : "failed"}: $bondState');
+        AirocDataLogger.instance.i(
+          'BLE',
+          'Unbond ${removed ? "success" : "failed"}',
+        );
         return removed;
       } catch (e) {
         AirocDataLogger.instance.e('BLE', 'Unpair failed: $e');
@@ -286,9 +279,9 @@ class ExampleOtaManager {
     // Disconnect the device; system-level pairing must be removed via
     // System Settings > Bluetooth.
     try {
-      if (device.device.isConnected) {
+      if (await bleDevice.isConnected) {
         AirocDataLogger.instance.i('BLE', 'Disconnecting device (unpair)…');
-        await device.device.disconnect();
+        await bleDevice.disconnect();
       }
       AirocDataLogger.instance.i(
         'BLE',
@@ -302,14 +295,33 @@ class ExampleOtaManager {
     }
   }
 
+  /// Polls the system pairing state until it reaches [expected] or [timeout]
+  /// elapses. `universal_ble`'s Android `unpair()` returns as soon as
+  /// `removeBond()` is issued, so the bond state change is observed here.
+  Future<bool> _waitForBondState(
+    BleDevice device, {
+    required bool expected,
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (true) {
+      final paired = await device.isPaired() ?? false;
+      if (paired == expected) return true;
+      if (!DateTime.now().isBefore(deadline)) {
+        AirocDataLogger.instance.w('BLE', 'Bond state wait timeout…');
+        return false;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+
   /// Get the current bond state of the device
   Future<String> getDeviceBondState(AirocDevice device) async {
     // iOS/macOS 无法查询 bondState，返回连接状态作为近似。
     if (!_isAndroid) {
-      return device.device.isConnected ? 'connected' : 'disconnected';
+      return await device.device.isConnected ? 'connected' : 'disconnected';
     }
-    final state = await device.device.bondState.first;
-    return state.toString();
+    return await device.device.isPaired() ?? false ? 'bonded' : 'none';
   }
 
   void cancelOta() {

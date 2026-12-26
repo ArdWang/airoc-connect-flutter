@@ -1,5 +1,32 @@
 # AIROC Connect Flutter Changelog
 
+## 0.0.9
+
+**Example BLE Stack Migrated to `universal_ble`**
+
+**Platform Support**: Android, iOS, macOS
+
+### Changed
+
+- **Replaced `flutter_blue_plus: ^1.35.4` with `universal_ble: ^3.5.1`** in the example app. The core plugin remains BLE-library-agnostic (`AirocOtaTransport`); only the example's BLE implementation changed.
+- **`FlutterBluePlusOtaTransport` → `UniversalBleOtaTransport`** — rewritten for `BleDevice`, `BleCharacteristic`, `CharacteristicProperty`, `notifications.subscribe()` / `indications.subscribe()`, and `withResponse` (inverse of the previous `withoutResponse` flag).
+- **Scanner** — `AirocDevice` now wraps `BleDevice`; `AirocBleScanner` consumes `UniversalBle.scanStream` (single-device events), deduplicates by `canonicalDeviceId`, and manages the scan timeout with a `Timer`. Adapter readiness uses `UniversalBle.availabilityStream` / `getBluetoothAvailabilityState()`.
+- **Pairing / Unpairing** — Android uses `pair()`, `unpair()`, and `isPaired()` with a polling wait for the bond state to settle; iOS/macOS keep the implicit pairing + disconnect behavior. `isConnected` is now async.
+- **Android Example Build** — Gradle JDK must be **17** (Gradle 8.14 fails on JDK 25); `example/android/build.gradle.kts` applies `org.jetbrains.kotlin.android` to `:universal_ble` for AGP 8 compatibility.
+- **Documentation** — `README.md` and `README_CN.md` updated to `^0.0.9` and to describe the `universal_ble` example stack and Android build notes.
+
+### Fixed
+
+- **Empty Default UUID Safety** — `AirocOtaConstants.otaServiceUuid` / `otaCharacteristicUuid` default to empty strings; `BleUuidParser.stringOrNull()` is used throughout so an unconfigured UUID no longer throws `FormatException` at startup.
+- **Characteristic Discovery & MTU** — UUIDs are compared in `universal_ble`'s normalized 128-bit lowercase form; `requestMtu()` falls back to 23 on Web / unsupported platforms.
+
+### Notes
+
+- Earlier changelog entries mentioning `flutter_blue_plus` or `FlutterBluePlusOtaTransport` describe the previous example BLE stack, which was replaced in 0.0.9.
+- iOS/macOS `Podfile.lock` files still contain legacy `flutter_blue_plus_darwin` entries; run `pod install` on macOS to refresh them.
+
+---
+
 ## 0.0.8
 
 **Lowered Minimum SDK Requirements**

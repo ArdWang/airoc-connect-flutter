@@ -15,7 +15,7 @@
 
 - BLE 设备扫描和发现
 - **显式手动配对** — 升级前配对一次，无意外弹窗
-- **OTA 后自动取消配对** - 升级完成后自动移除配对（Android：`removeBond()`；iOS/macOS：断开连接）
+- **OTA 后自动取消配对** - 升级完成后自动移除配对（Android：`universal_ble` `unpair()`；iOS/macOS：断开连接）
 - **单一连续连接** — iOS 风格的单连接模型，无重复重连
 - 服务和特征 UUID 发现（带属性过滤）
 - `.cyacd2` 和 `.cyacd` 固件文件支持
@@ -34,7 +34,7 @@ dependencies:
   flutter:
     sdk: flutter
 
-  airoc_connect_flutter: ^0.0.8
+  airoc_connect_flutter: ^0.0.9
 ```
 
 ### 版本要求
@@ -47,6 +47,14 @@ dependencies:
 - **Android**: API 21+ (Android 5.0+)
 - **iOS**: iOS 13.0+
 - **macOS**: macOS 10.15+
+
+### 示例 App 的 BLE 依赖
+
+示例 App 现使用 [`universal_ble: ^3.5.1`](https://pub.dev/packages/universal_ble)，不再使用 `flutter_blue_plus`。核心插件本身不依赖任何 BLE 库，而是通过 `AirocOtaTransport` 抽象与底层通信，你也可以注入自己的 BLE 实现。
+
+- 示例的 Android 构建需要 **JDK 17**（Gradle 8.14 无法在 JDK 25 上运行）。
+- 为兼容 AGP 8.x，`example/android/build.gradle.kts` 为 `:universal_ble` 子项目应用了 `org.jetbrains.kotlin.android`（AGP 9 会隐式提供 `kotlin {}` 扩展）。
+- Android 权限仍由 `permission_handler` 申请；iOS/macOS 使用标准蓝牙 `Info.plist` 用途描述。
 
 ## 使用方法
 
@@ -278,9 +286,9 @@ OTA 界面实现了清晰的四步工作流程：
 
 ### macOS/iOS 上的 "android-only" 错误
 
-- 已修复。配对和 OTA 不再在苹果平台调用仅 Android 支持的 `flutter_blue_plus` API（`createBond()`、`bondState`）。
+- 已修复。配对和 OTA 不再在苹果平台调用仅 Android 支持的 `universal_ble` 系统级配对 API（`pair()`、`unpair()`、`isPaired()`）。
 - iOS/macOS（CoreBluetooth）没有给 App 的编程式配对接口。点击"配对设备"会连接到设备；系统会在访问加密特征值时（服务发现或 OTA 期间）自动弹出配对对话框。
-- Android 不受影响，保持原有显式 `createBond()` 流程。
+- Android 不受影响，保持原有显式 `pair()` / `unpair()` 流程。
 
 ## 固件文件格式
 

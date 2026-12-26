@@ -1,20 +1,15 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+// Basic widget test for the example app.
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:airoc_connect_flutter_example/main.dart';
 
 void main() {
-  testWidgets('Example app renders UUID selection screen',
+  testWidgets('Example app renders device scan screen',
       (WidgetTester tester) async {
     await tester.pumpWidget(const AirocOtaExampleApp());
 
-    expect(find.text('AIROC OTA Example'), findsOneWidget);
-    expect(find.text('Step 1: Scan devices and read UUIDs'), findsOneWidget);
+    expect(find.text('AIROC OTA Demo'), findsOneWidget);
+    expect(find.text('Scan Devices'), findsOneWidget);
   });
 }

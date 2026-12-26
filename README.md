@@ -15,7 +15,7 @@ This plugin provides Bluetooth OTA firmware upgrade capabilities for Infineon AI
 
 - BLE device scanning and discovery
 - **Explicit manual pairing** — pair once before upgrade, no surprise dialogs
-- **Auto-unpair after OTA** - automatically removes the pairing once the upgrade completes (Android: `removeBond()`; iOS/macOS: disconnect)
+- **Auto-unpair after OTA** - automatically removes the pairing once the upgrade completes (Android: `universal_ble` `unpair()`; iOS/macOS: disconnect)
 - **Single continuous connection** — iOS-style single-connection model, no repeated reconnection
 - Service and characteristic UUID discovery with property filtering
 - `.cyacd2` and `.cyacd` firmware file support
@@ -34,7 +34,7 @@ dependencies:
   flutter:
     sdk: flutter
 
-  airoc_connect_flutter: ^0.0.8
+  airoc_connect_flutter: ^0.0.9
 ```
 
 ### Requirements
@@ -47,6 +47,14 @@ dependencies:
 - **Android**: API level 21+ (Android 5.0+)
 - **iOS**: iOS 13.0+
 - **macOS**: macOS 10.15+
+
+### Example App BLE Stack
+
+The example app now uses [`universal_ble: ^3.5.1`](https://pub.dev/packages/universal_ble) instead of `flutter_blue_plus`. The core plugin itself has no BLE library dependency — it communicates through the `AirocOtaTransport` abstraction, so you can supply your own BLE backend.
+
+- Example Android builds require **JDK 17** (Gradle 8.14 cannot run on JDK 25).
+- For AGP 8.x compatibility, `example/android/build.gradle.kts` applies `org.jetbrains.kotlin.android` to the `:universal_ble` subproject (AGP 9 provides the `kotlin {}` extension implicitly).
+- On Android, permissions are requested via `permission_handler`; iOS/macOS use their standard Bluetooth `Info.plist` usage descriptions.
 
 ## Usage
 
@@ -278,9 +286,9 @@ Add entitlements to `macos/Runner/DebugProfile.entitlements`:
 
 ### "android-only" Error on macOS/iOS
 
-- Fixed. Pairing and OTA no longer call the Android-only `flutter_blue_plus` APIs (`createBond()`, `bondState`) on Apple platforms.
+- Fixed. Pairing and OTA no longer call the Android-only `universal_ble` system pairing APIs (`pair()`, `unpair()`, `isPaired()`) on Apple platforms.
 - iOS/macOS (CoreBluetooth) expose no programmatic pairing API. Tapping "Pair Device" connects to the device; the system pairing dialog appears automatically when an encrypted characteristic is accessed (during service discovery or OTA).
-- Android is unaffected and retains its explicit `createBond()` flow.
+- Android is unaffected and retains its explicit `pair()` / `unpair()` flow.
 
 ## Firmware File Format
 

@@ -1,12 +1,11 @@
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:universal_ble/universal_ble.dart';
 
 class AirocDevice {
-  final BluetoothDevice device;
+  final BleDevice device;
   final String name;
   final String id;
   final int rssi;
   final bool hasOtaService;
-  final AdvertisementData? advertisementData;
 
   const AirocDevice({
     required this.device,
@@ -14,7 +13,6 @@ class AirocDevice {
     required this.id,
     required this.rssi,
     this.hasOtaService = false,
-    this.advertisementData,
   });
 
   int get signalStrengthPercent {

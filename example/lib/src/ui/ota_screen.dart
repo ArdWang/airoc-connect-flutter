@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:airoc_connect_flutter/airoc_connect_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:universal_ble/universal_ble.dart';
 
 import '../models/airoc_device.dart';
 import '../ota/example_ota_manager.dart';
@@ -129,31 +130,30 @@ class _OtaScreenState extends State<OtaScreen> {
       _selectedCharacteristicUuid = null;
     });
 
-    final bluetoothDevice = widget.device.device;
+    final bleDevice = widget.device.device;
     try {
       // Connect to device (pairing already done in step 1)
-      if (bluetoothDevice.isDisconnected) {
-        await bluetoothDevice.connect(
-          timeout: const Duration(seconds: 10),
-          mtu: null,
-        );
+      if (!await bleDevice.isConnected) {
+        await bleDevice.connect(timeout: const Duration(seconds: 10));
       }
 
       // Discover services
-      final discoveredServices = await bluetoothDevice.discoverServices();
+      final discoveredServices = await bleDevice.discoverServices();
 
       // Filter: only include characteristics that support WRITE and NOTIFY
       final services = <_ServiceWithCharacteristics>[];
       for (final service in discoveredServices) {
         final validChars = service.characteristics.where((c) {
-          final hasWrite = c.properties.write || c.properties.writeWithoutResponse;
-          final hasNotify = c.properties.notify || c.properties.indicate;
+          final hasWrite = c.properties.contains(CharacteristicProperty.write) ||
+              c.properties.contains(CharacteristicProperty.writeWithoutResponse);
+          final hasNotify = c.properties.contains(CharacteristicProperty.notify) ||
+              c.properties.contains(CharacteristicProperty.indicate);
           return hasWrite && hasNotify;
         }).toList();
         if (validChars.isNotEmpty) {
           services.add(_ServiceWithCharacteristics(
-            serviceUuid: service.uuid.toString(),
-            characteristicUuids: validChars.map((c) => c.uuid.toString()).toList(),
+            serviceUuid: service.uuid,
+            characteristicUuids: validChars.map((c) => c.uuid).toList(),
           ));
         }
       }
@@ -165,15 +165,18 @@ class _OtaScreenState extends State<OtaScreen> {
         return;
       }
 
-      // Auto-select OTA service if found
+      // Auto-select OTA service if found (UUIDs are normalized 128-bit by universal_ble)
+      final otaServiceUuid =
+          BleUuidParser.stringOrNull(AirocOtaConstants.otaServiceUuid);
+      final otaCharacteristicUuid =
+          BleUuidParser.stringOrNull(AirocOtaConstants.otaCharacteristicUuid);
       final preferredService = services.firstWhere(
-        (s) => s.serviceUuid.toLowerCase() ==
-            AirocOtaConstants.otaServiceUuid.toLowerCase(),
+        (s) => otaServiceUuid != null && s.serviceUuid == otaServiceUuid,
         orElse: () => services.first,
       );
       final preferredChar = preferredService.characteristicUuids.firstWhere(
-        (c) => c.toLowerCase() ==
-            AirocOtaConstants.otaCharacteristicUuid.toLowerCase(),
+        (c) =>
+            otaCharacteristicUuid != null && c == otaCharacteristicUuid,
         orElse: () => preferredService.characteristicUuids.first,
       );
 
